@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>JANコード 連続スキャナー</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" type="text/javascript"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      margin: 0;
+      padding: 16px;
+      background-color: #f4f6f8;
+      color: #1f2937;
+    }
+    .container { max-width: 500px; margin: 0 auto; }
+    h1 { font-size: 1.2rem; margin: 0 0 12px; text-align: center; color: #111827; }
+    #reader-wrapper {
+      background: #000;
+      border-radius: 12px;
+      overflow: hidden;
+      min-height: 220px;
+      margin-bottom: 12px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.12);
+    }
+    #reader { width: 100%; }
+    .controls { display: flex; gap: 8px; margin-bottom: 12px; }
+    button {
+      flex: 1;
+      padding: 14px;
+      font-size: 1rem;
+      font-weight: 700;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    #btn-start { background-color: #1e3a8a; color: #fff; }
+    #btn-stop { background-color: #e5e7eb; color: #374151; }
+    button:disabled { opacity: 0.5; }
+    .status-bar {
+      background: #fff;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      margin-bottom: 12px;
+      border-left: 4px solid #1e3a8a;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    }
+    .log-area {
+      background: #fff;
+      border-radius: 8px;
+      padding: 12px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    }
+    .log-title { font-size: 0.85rem; font-weight: 700; color: #6b7280; margin-bottom: 8px; }
+    #log-list { list-style: none; padding: 0; margin: 0; max-height: 240px; overflow-y: auto; }
+    #log-list li {
+      padding: 8px 4px;
+      border-bottom: 1px solid #f3f4f6;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.9rem;
+    }
+    .code-text { font-family: monospace; font-weight: 700; color: #111827; }
+    .name-text { font-size: 0.8rem; color: #4b5563; display: block; }
+    .syncing { color: #d97706; font-size: 0.75rem; font-weight: 700; }
+    .synced { color: #059669; font-size: 0.75rem; font-weight: 700; }
+    .error { color: #dc2626; font-size: 0.75rem; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>JANコード 連続スキャナー</h1>
+
+    <div id="reader-wrapper">
+      <div id="reader"></div>
+    </div>
+
+    <div class="controls">
+      <button id="btn-start" type="button" onclick="startScanner()">スキャン開始</button>
+      <button id="btn-stop" type="button" onclick="stopScanner()" disabled>停止</button>
+    </div>
+
+    <div class="status-bar" id="status-text">
+      待機中（「スキャン開始」を押してください）
+    </div>
+
+    <div class="log-area">
+      <div class="log-title">読み取り履歴（最新順）</div>
+      <ul id="log-list"></ul>
+    </div>
+  </div>
+
+  <script>
+    // ★ここにGASのウェブアプリURL（/exec）を貼り付けてください
+    const GAS_URL = "https://script.google.com/macros/s/YOUR_DEPLOY_ID/exec";
+
+    let html5QrCode = null;
+    let isScanning = false;
+    let lastCode = "";
+    let lastTime = 0;
+    const COOLDOWN_MS = 2500;
+
+    function setStatus(text) {
+      document.getElementById("status-text").innerText = text;
+    }
+
+    function playBeep() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = 1200;
+        gain.gain.value = 0.1;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        setTimeout(() => { osc.stop(); ctx.close(); }, 80);
+      } catch (e) {}
+    }
+
+    async function startScanner() {
+      if (isScanning) return;
+      setStatus("カメラを起動しています...");
+
+      try {
+        if (!html5QrCode) {
+          html5QrCode = new Html5Qrcode("reader");
+        }
+
+        const config = {
+          fps: 10,
+          qrbox: { width: 280, height: 130 },
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.CODE_128
+          ]
+        };
+
+        await html5QrCode.start(
+          { facingMode: "environment" },
+          config,
+          onScanSuccess,
+          () => {}
+        );
+
+        isScanning = true;
+        document.getElementById("btn-start").disabled = true;
+        document.getElementById("btn-stop").disabled = false;
+        setStatus("スキャン中... バーコードを枠に合わせてください");
+      } catch (err) {
+        setStatus("カメラ起動エラー: " + (err.message || err));
+      }
+    }
+
+    async function stopScanner() {
+      if (!html5QrCode || !isScanning) return;
+      try {
+        await html5QrCode.stop();
+        isScanning = false;
+        document.getElementById("btn-start").disabled = false;
+        document.getElementById("btn-stop").disabled = true;
+        setStatus("停止中");
+      } catch (err) {
+        setStatus("停止エラー: " + err);
+      }
+    }
+
+    async function onScanSuccess(decodedText) {
+      const now = Date.now();
+      if (decodedText === lastCode && (now - lastTime) < COOLDOWN_MS) return;
+      lastCode = decodedText;
+      lastTime = now;
+
+      playBeep();
+      if (navigator.vibrate) navigator.vibrate(100);
+      setStatus("送信中: " + decodedText);
+
+      const li = document.createElement("li");
+      const timeStr = new Date().toLocaleTimeString("ja-JP");
+      li.innerHTML = `
+        <div>
+          <span class="code-text">${decodedText}</span>
+          <span class="name-text">(${timeStr})</span>
+        </div>
+        <span class="syncing">送信中...</span>
+      `;
+      const logList = document.getElementById("log-list");
+      logList.insertBefore(li, logList.firstChild);
+
+      try {
+        const res = await fetch(GAS_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            janCode: decodedText,
+            productName: "",
+            expiryDate: "",
+            quantity: 1
+          })
+        });
+
+        const data = await res.json();
+        const statusEl = li.querySelector("span:last-child");
+        const nameEl = li.querySelector(".name-text");
+
+        if (data.success) {
+          statusEl.className = "synced";
+          statusEl.innerText = "登録済";
+          if (data.productName) {
+            nameEl.innerText = `${data.productName} (${timeStr})`;
+          }
+          setStatus("登録完了: " + decodedText);
+        } else {
+          statusEl.className = "error";
+          statusEl.innerText = "エラー";
+          setStatus("GASエラー: " + (data.error || "不明なエラー"));
+        }
+      } catch (err) {
+        const statusEl = li.querySelector("span:last-child");
+        statusEl.className = "error";
+        statusEl.innerText = "通信失敗";
+        setStatus("通信エラー: " + err.message);
+      }
+    }
+  </script>
+</body>
+</html>
