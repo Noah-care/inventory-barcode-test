@@ -210,7 +210,10 @@
       setStatus("商品マスタを検索中: " + decodedText);
 
       try {
-        const res = await fetch(`${GAS_URL}?action=product&janCode=${encodeURIComponent(decodedText)}`);
+        const res = await fetch(`${GAS_URL}?action=product&janCode=${encodeURIComponent(decodedText)}`, {
+  method: "GET",
+  redirect: "follow"
+});
         const product = await res.json();
 
         if (product.found && product.productName) {
