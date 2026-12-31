@@ -160,7 +160,7 @@
 
     let html5QrCode = null;
     let isScanning = false;
-    let isProcessing = false;   // ★検索・送信・入力中は次の読み取りを完全ブロック
+    let isProcessing = false;   // 検索・送信・入力中は次の読み取りを完全ブロック
     let pendingJanCode = "";
     let lastCode = "";
     let lastTime = 0;
@@ -234,7 +234,6 @@
     }
 
     async function onScanSuccess(decodedText) {
-      // ★処理中（検索中・入力カード表示中・送信中）はすべて無視して二重登録を防ぐ
       if (isProcessing) return;
 
       const now = Date.now();
@@ -265,14 +264,12 @@
         const saveBtn = document.getElementById("btn-save-item");
 
         if (product.found && product.productName) {
-          // 2回目以降：商品名は自動セット、期限だけサクッと入れられる
           card.classList.remove("is-new");
           titleEl.innerText = "登録済み商品（期限を入れて登録）";
           nameInput.value = product.productName;
           saveBtn.innerText = "登録する";
           setStatus(`発見: ${product.productName}（期限があれば8桁入力）`);
         } else {
-          // 初回：未登録なので商品名＋期限を入力
           card.classList.add("is-new");
           titleEl.innerText = "未登録のJANコード（初回登録）";
           nameInput.value = "";
@@ -283,7 +280,6 @@
         card.style.display = "block";
       } catch (err) {
         setStatus("マスタ検索エラー: " + err.message);
-        // エラー時は2秒待ってから再スキャン許可
         setTimeout(() => { isProcessing = false; }, 2000);
       }
     }
@@ -310,9 +306,8 @@
 
       saveBtn.disabled = false;
       pendingJanCode = "";
-      lastTime = Date.now(); // 登録完了時点からクールダウン開始
+      lastTime = Date.now();
 
-      // ★登録完了後、2.5秒間は次の読み取りを待ってから再開（ダブり防止）
       setTimeout(() => {
         isProcessing = false;
         if (isScanning) {
@@ -341,7 +336,7 @@
           <span class="code-text">${janCode}</span>
           <span class="name-text">${productName}${expText} (${timeStr})</span>
         </div>
-        <span class="syncing">送信中...</span>
+        <span class="syncing js-status">送信中...</span>
       `;
       const logList = document.getElementById("log-list");
       logList.insertBefore(li, logList.firstChild);
@@ -358,22 +353,22 @@
           })
         });
         const data = await res.json();
-        const statusEl = li.querySelector("span:last-child");
+        const statusEl = li.querySelector(".js-status");
 
         if (data.success) {
-          statusEl.className = "synced";
+          statusEl.className = "synced js-status";
           statusEl.innerHTML = data.addedToMaster
             ? '登録済 <span class="master-tag">(マスタ保存)</span>'
             : "登録済";
           setStatus(`登録完了: ${productName}（2.5秒待機中...）`);
         } else {
-          statusEl.className = "error";
+          statusEl.className = "error js-status";
           statusEl.innerText = "エラー";
           setStatus("GASエラー: " + (data.error || "不明なエラー"));
         }
       } catch (err) {
-        const statusEl = li.querySelector("span:last-child");
-        statusEl.className = "error";
+        const statusEl = li.querySelector(".js-status");
+        statusEl.className = "error js-status";
         statusEl.innerText = "通信失敗";
         setStatus("通信エラー: " + err.message);
       }
