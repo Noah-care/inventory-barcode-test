@@ -47,32 +47,47 @@
       border-left: 4px solid #1e3a8a;
       box-shadow: 0 1px 3px rgba(0,0,0,0.08);
     }
-    /* 初回（未登録商品）入力カード */
-    #new-item-card {
+    /* 登録確認・入力カード（既存／未登録 共通） */
+    #item-card {
       display: none;
-      background: #fffbeb;
-      border: 2px solid #f59e0b;
+      background: #fff;
+      border: 2px solid #1e3a8a;
       border-radius: 10px;
       padding: 14px;
       margin-bottom: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
     }
-    #new-item-card .title {
+    #item-card.is-new {
+      background: #fffbeb;
+      border-color: #f59e0b;
+    }
+    #item-card .title {
       font-size: 0.9rem;
       font-weight: 700;
-      color: #b45309;
-      margin-bottom: 6px;
+      color: #1e3a8a;
+      margin-bottom: 8px;
     }
-    #new-item-card input {
+    #item-card.is-new .title { color: #b45309; }
+    #item-card label {
+      display: block;
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: #6b7280;
+      margin-bottom: 4px;
+    }
+    #item-card input {
       width: 100%;
-      padding: 10px;
+      padding: 11px;
       font-size: 1rem;
       border: 1px solid #d1d5db;
       border-radius: 6px;
       margin-bottom: 10px;
+      background: #fff;
     }
-    .new-item-btns { display: flex; gap: 8px; }
-    #btn-save-new { background-color: #d97706; color: #fff; }
-    #btn-skip-new { background-color: #e5e7eb; color: #374151; flex: 0.6; }
+    .card-btns { display: flex; gap: 8px; }
+    #btn-save-item { background-color: #1e3a8a; color: #fff; }
+    #item-card.is-new #btn-save-item { background-color: #d97706; }
+    #btn-skip-item { background-color: #e5e7eb; color: #374151; flex: 0.55; }
     .log-area {
       background: #fff;
       border-radius: 8px;
@@ -114,13 +129,22 @@
       待機中（「スキャン開始」を押してください）
     </div>
 
-    <!-- マスタ未登録のときだけ表示される入力フォーム -->
-    <div id="new-item-card">
-      <div class="title">未登録のJANコード: <span id="new-jan-label" style="font-family:monospace;"></span></div>
-      <input type="text" id="new-product-name" placeholder="商品名を入力（次回から自動入力）">
-      <div class="new-item-btns">
-        <button id="btn-save-new" type="button" onclick="submitNewItem()">登録＆マスタ保存</button>
-        <button id="btn-skip-new" type="button" onclick="cancelNewItem()">閉じる</button>
+    <!-- 商品確認・賞味期限入力カード（既存・未登録 共通） -->
+    <div id="item-card">
+      <div class="title" id="card-title">読み取り結果</div>
+      <div style="font-size:0.78rem; color:#6b7280; margin-bottom:8px; font-family:monospace;">
+        JAN: <span id="card-jan-label"></span>
+      </div>
+
+      <label for="card-product-name">商品名</label>
+      <input type="text" id="card-product-name" placeholder="商品名を入力（次回から自動入力）">
+
+      <label for="card-expiry-input">賞味期限（8桁数字・任意 例: 20261231）</label>
+      <input type="text" id="card-expiry-input" inputmode="numeric" maxlength="8" placeholder="20261231（空欄で期限なし）">
+
+      <div class="card-btns">
+        <button id="btn-save-item" type="button" onclick="submitItem()">登録する</button>
+        <button id="btn-skip-item" type="button" onclick="cancelItem()">閉じる</button>
       </div>
     </div>
 
@@ -131,16 +155,16 @@
   </div>
 
   <script>
-    // ★ご自身のGASウェブアプリURL（/exec）に書き換えてください
+    // GASウェブアプリURL（/exec）
     const GAS_URL = "https://script.google.com/macros/s/AKfycbzae56EfI8AavrqHDf9WqwIYbrwNZdGp1r_Hh1luXrWtmK65UtEtrxf2e7NDeH_fDCvbg/exec";
 
     let html5QrCode = null;
     let isScanning = false;
-    let isWaitingInput = false;
+    let isProcessing = false;   // ★検索・送信・入力中は次の読み取りを完全ブロック
     let pendingJanCode = "";
     let lastCode = "";
     let lastTime = 0;
-    const COOLDOWN_MS = 2500;
+    const COOLDOWN_MS = 3000;   // 登録完了後、同じコードを再スキャンするまでの待ち時間
 
     function setStatus(text) {
       document.getElementById("status-text").innerText = text;
@@ -159,6 +183,16 @@
         osc.start();
         setTimeout(() => { osc.stop(); ctx.close(); }, 80);
       } catch (e) {}
+    }
+
+    // 8桁数字（20261231）を YYYY-MM-DD に変換
+    function formatExpiry8(val) {
+      const s = String(val || "").replace(/[^\d]/g, "");
+      if (!s) return "";
+      if (s.length === 8) {
+        return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+      }
+      return null; // 桁数不正
     }
 
     async function startScanner() {
@@ -190,6 +224,7 @@
       try {
         await html5QrCode.stop();
         isScanning = false;
+        isProcessing = false;
         document.getElementById("btn-start").disabled = false;
         document.getElementById("btn-stop").disabled = true;
         setStatus("停止中");
@@ -199,9 +234,13 @@
     }
 
     async function onScanSuccess(decodedText) {
-      if (isWaitingInput) return; // 未登録商品の入力中は誤スキャンを無視
+      // ★処理中（検索中・入力カード表示中・送信中）はすべて無視して二重登録を防ぐ
+      if (isProcessing) return;
+
       const now = Date.now();
       if (decodedText === lastCode && (now - lastTime) < COOLDOWN_MS) return;
+
+      isProcessing = true;
       lastCode = decodedText;
       lastTime = now;
 
@@ -211,55 +250,96 @@
 
       try {
         const res = await fetch(`${GAS_URL}?action=product&janCode=${encodeURIComponent(decodedText)}`, {
-  method: "GET",
-  redirect: "follow"
-});
+          method: "GET",
+          redirect: "follow"
+        });
         const product = await res.json();
 
+        pendingJanCode = decodedText;
+        document.getElementById("card-jan-label").innerText = decodedText;
+        document.getElementById("card-expiry-input").value = "";
+
+        const card = document.getElementById("item-card");
+        const titleEl = document.getElementById("card-title");
+        const nameInput = document.getElementById("card-product-name");
+        const saveBtn = document.getElementById("btn-save-item");
+
         if (product.found && product.productName) {
-          // 2回目以降：マスタで見つかったのでそのまま即登録！
-          await postToSheet(decodedText, product.productName);
+          // 2回目以降：商品名は自動セット、期限だけサクッと入れられる
+          card.classList.remove("is-new");
+          titleEl.innerText = "登録済み商品（期限を入れて登録）";
+          nameInput.value = product.productName;
+          saveBtn.innerText = "登録する";
+          setStatus(`発見: ${product.productName}（期限があれば8桁入力）`);
         } else {
-          // 初回：未登録なので入力フォームを表示
-          isWaitingInput = true;
-          pendingJanCode = decodedText;
-          document.getElementById("new-jan-label").innerText = decodedText;
-          document.getElementById("new-product-name").value = "";
-          document.getElementById("new-item-card").style.display = "block";
+          // 初回：未登録なので商品名＋期限を入力
+          card.classList.add("is-new");
+          titleEl.innerText = "未登録のJANコード（初回登録）";
+          nameInput.value = "";
+          saveBtn.innerText = "登録＆マスタ保存";
           setStatus("未登録の商品です。商品名を入力してください。");
         }
+
+        card.style.display = "block";
       } catch (err) {
         setStatus("マスタ検索エラー: " + err.message);
+        // エラー時は2秒待ってから再スキャン許可
+        setTimeout(() => { isProcessing = false; }, 2000);
       }
     }
 
-    async function submitNewItem() {
-      const name = document.getElementById("new-product-name").value.trim();
+    async function submitItem() {
+      const name = document.getElementById("card-product-name").value.trim();
+      const rawExpiry = document.getElementById("card-expiry-input").value.trim();
       if (!name) {
         alert("商品名を入力してください");
         return;
       }
-      document.getElementById("new-item-card").style.display = "none";
-      await postToSheet(pendingJanCode, name);
-      isWaitingInput = false;
+
+      const formattedExpiry = formatExpiry8(rawExpiry);
+      if (formattedExpiry === null) {
+        alert("賞味期限は8桁の数字（例: 20261231）または空欄で入力してください");
+        return;
+      }
+
+      const saveBtn = document.getElementById("btn-save-item");
+      saveBtn.disabled = true;
+      document.getElementById("item-card").style.display = "none";
+
+      await postToSheet(pendingJanCode, name, formattedExpiry);
+
+      saveBtn.disabled = false;
       pendingJanCode = "";
+      lastTime = Date.now(); // 登録完了時点からクールダウン開始
+
+      // ★登録完了後、2.5秒間は次の読み取りを待ってから再開（ダブり防止）
+      setTimeout(() => {
+        isProcessing = false;
+        if (isScanning) {
+          setStatus("スキャン中... 次のバーコードを枠に合わせてください");
+        }
+      }, 2500);
     }
 
-    function cancelNewItem() {
-      document.getElementById("new-item-card").style.display = "none";
-      isWaitingInput = false;
+    function cancelItem() {
+      document.getElementById("item-card").style.display = "none";
       pendingJanCode = "";
-      setStatus("スキャン中... バーコードを枠に合わせてください");
+      lastTime = Date.now();
+      setTimeout(() => {
+        isProcessing = false;
+        if (isScanning) setStatus("スキャン中... バーコードを枠に合わせてください");
+      }, 800);
     }
 
-    async function postToSheet(janCode, productName) {
+    async function postToSheet(janCode, productName, expiryDate) {
       setStatus("送信中: " + productName);
       const li = document.createElement("li");
       const timeStr = new Date().toLocaleTimeString("ja-JP");
+      const expText = expiryDate ? ` / 期限:${expiryDate}` : "";
       li.innerHTML = `
         <div>
           <span class="code-text">${janCode}</span>
-          <span class="name-text">${productName} (${timeStr})</span>
+          <span class="name-text">${productName}${expText} (${timeStr})</span>
         </div>
         <span class="syncing">送信中...</span>
       `;
@@ -273,7 +353,7 @@
           body: JSON.stringify({
             janCode: janCode,
             productName: productName,
-            expiryDate: "",
+            expiryDate: expiryDate,
             quantity: 1
           })
         });
@@ -285,7 +365,7 @@
           statusEl.innerHTML = data.addedToMaster
             ? '登録済 <span class="master-tag">(マスタ保存)</span>'
             : "登録済";
-          setStatus(`登録完了: ${productName}`);
+          setStatus(`登録完了: ${productName}（2.5秒待機中...）`);
         } else {
           statusEl.className = "error";
           statusEl.innerText = "エラー";
