@@ -16,6 +16,33 @@
     }
     .container { max-width: 500px; margin: 0 auto; }
     h1 { font-size: 1.2rem; margin: 0 0 12px; text-align: center; color: #111827; }
+    .key-bar {
+      background: #fff;
+      padding: 10px 12px;
+      border-radius: 8px;
+      margin-bottom: 12px;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    }
+    .key-bar input {
+      flex: 1;
+      padding: 8px 10px;
+      font-size: 0.9rem;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+    }
+    .key-bar button {
+      flex: none;
+      padding: 8px 12px;
+      font-size: 0.8rem;
+      background: #374151;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      font-weight: 700;
+    }
     #reader-wrapper {
       background: #000;
       border-radius: 12px;
@@ -47,7 +74,6 @@
       border-left: 4px solid #1e3a8a;
       box-shadow: 0 1px 3px rgba(0,0,0,0.08);
     }
-    /* 登録確認・入力カード（既存／未登録 共通） */
     #item-card {
       display: none;
       background: #fff;
@@ -116,6 +142,12 @@
   <div class="container">
     <h1>JANコード 連続スキャナー</h1>
 
+    <!-- 初回のみ入力する合言葉バー（端末に自動保存） -->
+    <div class="key-bar">
+      <input type="password" id="access-key-input" placeholder="合言葉（ACCESS_KEY）を入力">
+      <button type="button" onclick="saveAccessKey()">保存</button>
+    </div>
+
     <div id="reader-wrapper">
       <div id="reader"></div>
     </div>
@@ -129,7 +161,6 @@
       待機中（「スキャン開始」を押してください）
     </div>
 
-    <!-- 商品確認・賞味期限入力カード（既存・未登録 共通） -->
     <div id="item-card">
       <div class="title" id="card-title">読み取り結果</div>
       <div style="font-size:0.78rem; color:#6b7280; margin-bottom:8px; font-family:monospace;">
@@ -155,16 +186,40 @@
   </div>
 
   <script>
-    // GASウェブアプリURL（/exec）
     const GAS_URL = "https://script.google.com/macros/s/AKfycbzae56EfI8AavrqHDf9WqwIYbrwNZdGp1r_Hh1luXrWtmK65UtEtrxf2e7NDeH_fDCvbg/exec";
+    const KEY_STORAGE = "inventory_access_key";
 
     let html5QrCode = null;
     let isScanning = false;
-    let isProcessing = false;   // 検索・送信・入力中は次の読み取りを完全ブロック
+    let isProcessing = false;
     let pendingJanCode = "";
     let lastCode = "";
     let lastTime = 0;
-    const COOLDOWN_MS = 3000;   // 登録完了後、同じコードを再スキャンするまでの待ち時間
+    const COOLDOWN_MS = 3000;
+
+    window.onload = function() {
+      const savedKey = localStorage.getItem(KEY_STORAGE) || "";
+      if (savedKey) {
+        document.getElementById("access-key-input").value = savedKey;
+      } else {
+        setStatus("先に上部の「合言葉」を入力して保存してください");
+      }
+    };
+
+    function getAccessKey() {
+      return (localStorage.getItem(KEY_STORAGE) || document.getElementById("access-key-input").value || "").trim();
+    }
+
+    function saveAccessKey() {
+      const val = document.getElementById("access-key-input").value.trim();
+      if (!val) {
+        localStorage.removeItem(KEY_STORAGE);
+        setStatus("合言葉をクリアしました");
+        return;
+      }
+      localStorage.setItem(KEY_STORAGE, val);
+      setStatus("合言葉をこの端末に保存しました");
+    }
 
     function setStatus(text) {
       document.getElementById("status-text").innerText = text;
@@ -185,18 +240,21 @@
       } catch (e) {}
     }
 
-    // 8桁数字（20261231）を YYYY-MM-DD に変換
     function formatExpiry8(val) {
       const s = String(val || "").replace(/[^\d]/g, "");
       if (!s) return "";
       if (s.length === 8) {
         return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
       }
-      return null; // 桁数不正
+      return null;
     }
 
     async function startScanner() {
       if (isScanning) return;
+      if (!getAccessKey()) {
+        setStatus("先に上部の「合言葉」を入力して保存してください");
+        return;
+      }
       setStatus("カメラを起動しています...");
       try {
         if (!html5QrCode) html5QrCode = new Html5Qrcode("reader");
@@ -247,12 +305,20 @@
       if (navigator.vibrate) navigator.vibrate(100);
       setStatus("商品マスタを検索中: " + decodedText);
 
+      const accessKey = getAccessKey();
+
       try {
-        const res = await fetch(`${GAS_URL}?action=product&janCode=${encodeURIComponent(decodedText)}`, {
+        const res = await fetch(`${GAS_URL}?action=product&janCode=${encodeURIComponent(decodedText)}&key=${encodeURIComponent(accessKey)}`, {
           method: "GET",
           redirect: "follow"
         });
         const product = await res.json();
+
+        if (product.error === "Unauthorized") {
+          setStatus("認証エラー：合言葉が一致しません");
+          setTimeout(() => { isProcessing = false; }, 2000);
+          return;
+        }
 
         pendingJanCode = decodedText;
         document.getElementById("card-jan-label").innerText = decodedText;
@@ -346,6 +412,7 @@
           method: "POST",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({
+            key: getAccessKey(),
             janCode: janCode,
             productName: productName,
             expiryDate: expiryDate,
